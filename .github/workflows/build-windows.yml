@@ -82,33 +82,34 @@ jobs:
       - name: Ecrire le script de l'installateur
         shell: pwsh
         run: |
-          @"
-          [Setup]
-          AppName=MangaDesk
-          AppVersion=1.0
-          AppPublisher=Ryad Lagdim
-          DefaultDirName={localappdata}\MangaDesk
-          DefaultGroupName=MangaDesk
-          OutputDir=Output
-          OutputBaseFilename=MangaDesk-Setup
-          Compression=lzma2/max
-          SolidCompression=yes
-          PrivilegesRequired=lowest
-          SetupIconFile=..\icone.ico
-          WizardStyle=modern
-          DisableProgramGroupPage=yes
-
-          [Files]
-          Source: "..\dist\MangaDesk\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
-
-          [Icons]
-          Name: "{userdesktop}\MangaDesk"; Filename: "{app}\MangaDesk.exe"; IconFilename: "{app}\MangaDesk.exe"
-          Name: "{group}\MangaDesk"; Filename: "{app}\MangaDesk.exe"
-
-          [Run]
-          Filename: "{app}\MangaDesk.exe"; Description: "Lancer MangaDesk"; Flags: nowait postinstall skipifsilent
-          "@ | Set-Content -Path "mangadesk.iss" -Encoding UTF8
-          Get-Content mangadesk.iss | Select-Object -First 5
+          $lines = @(
+            '[Setup]',
+            'AppName=MangaDesk',
+            'AppVersion=1.0',
+            'AppPublisher=Ryad Lagdim',
+            'DefaultDirName={localappdata}\MangaDesk',
+            'DefaultGroupName=MangaDesk',
+            'OutputDir=Output',
+            'OutputBaseFilename=MangaDesk-Setup',
+            'Compression=lzma2/max',
+            'SolidCompression=yes',
+            'PrivilegesRequired=lowest',
+            'SetupIconFile=icone.ico',
+            'WizardStyle=modern',
+            'DisableProgramGroupPage=yes',
+            '',
+            '[Files]',
+            'Source: "dist\MangaDesk\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion',
+            '',
+            '[Icons]',
+            'Name: "{userdesktop}\MangaDesk"; Filename: "{app}\MangaDesk.exe"; IconFilename: "{app}\MangaDesk.exe"',
+            'Name: "{group}\MangaDesk"; Filename: "{app}\MangaDesk.exe"',
+            '',
+            '[Run]',
+            'Filename: "{app}\MangaDesk.exe"; Description: "Lancer MangaDesk"; Flags: nowait postinstall skipifsilent'
+          )
+          Set-Content -Path "mangadesk.iss" -Value $lines -Encoding ASCII
+          Get-Content mangadesk.iss
 
       - name: Construire l'installateur
         shell: pwsh
