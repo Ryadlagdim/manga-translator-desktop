@@ -1598,6 +1598,13 @@ import sys
 
 
 def main(argv=None) -> int:
+    # Windows consoles are not UTF-8 by default: printing the Arabic result would
+    # raise UnicodeEncodeError and fail the build on a pipeline that actually worked.
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     parser = argparse.ArgumentParser(prog="mangadesk")
     parser.add_argument("--selftest", action="store_true", help="verifie l'application hors ecran")
     parser.add_argument("--pipeline-selftest", action="store_true", help="traduit une page de test")
