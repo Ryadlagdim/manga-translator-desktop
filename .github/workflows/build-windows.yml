@@ -134,12 +134,26 @@ jobs:
           path: modeles
           key: mangadesk-modeles-v1
 
+      - name: Telecharger les modeles (visible, avec reprise)
+        shell: pwsh
+        run: |
+          python -c "import mangadesk, json; mangadesk.ensure(lambda m, n: print(m['id'], n // 1048576, 'Mo')); print('MANQUANTS', json.dumps([m['id'] for m in mangadesk.missing()]))"
+          if ($LASTEXITCODE -ne 0) { Write-Error "Le telechargement des modeles a echoue."; exit 1 }
+          Get-ChildItem $env:MANGADESK_MODELS | Select-Object Name, Length
+
+      - name: Generer la page de test
+        shell: pwsh
+        run: |
+          python -c "from PIL import Image, ImageDraw, ImageFont; im=Image.new('RGB',(800,780),(40,120,170)); d=ImageDraw.Draw(im); f=ImageFont.truetype('C:/Windows/Fonts/arial.ttf',30); [ (d.ellipse([x,y,x+320,y+300], fill=(255,255,255), outline=(10,10,10), width=4), [d.text((x+30,y+70+i*44), t, font=f, fill=(12,12,12)) for i,t in enumerate(txt)]) for x,y,txt in [(60,40,['DIDNT YOU SAY','YOU WERE QUITTING','THIS BUSINESS?']),(430,60,['MY WIFE IS','PREGNANT WITH','OUR SECOND.'])] ]; im.save('page-test.png')"
+          if (-not (Test-Path "page-test.png")) { Write-Error "page-test.png absent."; exit 1 }
+
       - name: Test 5 - le pipeline complet tourne sur une page de test
         shell: pwsh
         run: |
-          python -c "from PIL import Image, ImageDraw, ImageFont; im=Image.new('RGB',(800,780),(40,120,170)); d=ImageDraw.Draw(im); f=ImageFont.truetype('C:/Windows/Fonts/arial.ttf',30); [ (d.ellipse([x,y,x+320,y+300], fill=(255,255,255), outline=(10,10,10), width=4), [d.text((x+30,y+70+i*44), t, font=f, fill=(12,12,12)) for i,t in enumerate(txt)]) for x,y,txt in [(60,40,['DIDN''T YOU SAY','YOU WERE QUITTING','THIS BUSINESS?']),(430,60,['MY WIFE IS','PREGNANT WITH','OUR SECOND.'])] ]; im.save('page-test.png')"
-          python mangadesk.py --pipeline-selftest --page page-test.png --out sortie-test.png
-          if ($LASTEXITCODE -ne 0) { Write-Error "Le pipeline a echoue sur la page de test."; exit 1 }
+          python mangadesk.py --pipeline-selftest --page page-test.png --out sortie-test.png 2>&1 | Tee-Object -FilePath pipeline.log
+          $code = $LASTEXITCODE
+          Get-Content pipeline.log -Tail 30
+          if ($code -ne 0) { Write-Error "Le pipeline a echoue sur la page de test (code $code)."; exit 1 }
 
       - name: Publier les artefacts
         uses: actions/upload-artifact@v4
