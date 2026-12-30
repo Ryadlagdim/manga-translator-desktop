@@ -137,6 +137,12 @@ jobs:
           path: modeles
           key: mangadesk-modeles-v1
 
+      - name: Test 6 - une coupure a mi-course reprend au bon octet
+        shell: pwsh
+        run: |
+          python mangadesk.py --download-selftest
+          if ($LASTEXITCODE -ne 0) { Write-Error "La reprise apres coupure a echoue (code $LASTEXITCODE)."; exit 1 }
+
       - name: Telecharger les modeles (visible, avec reprise)
         shell: pwsh
         run: |
