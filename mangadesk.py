@@ -113,6 +113,15 @@ def _download(m: dict, progress=None) -> Path:
                     done += len(chunk)
                     if progress:
                         progress(m, done)
+    except urllib.error.HTTPError as exc:
+        if exc.code != 416:
+            raise IOError(
+                "%s : le serveur a repondu %s. Ce qui est recu est garde, "
+                "la prochaine tentative reprendra ici." % (m["file"], exc.code)
+            ) from exc
+        # 416: the range starts past the end of the file, so every byte is already
+        # on disk and only the rename never happened. Falling through to the checks
+        # below finishes the job instead of failing for ever on this file.
     except (urllib.error.URLError, OSError) as exc:
         raise IOError(
             "%s : telechargement interrompu (%s) a %d Mo sur %d. Ce qui est recu est garde, "
