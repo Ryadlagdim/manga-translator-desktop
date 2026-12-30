@@ -146,6 +146,54 @@ def _download(m: dict, progress=None) -> Path:
     return dest
 
 
+def download_selftest(cut_bytes: int = 3 * 1024 * 1024) -> int:
+    """Coupe un telechargement a mi-course et verifie que la reprise repart du bon octet.
+
+    Deux choses sont verifiees et l'une ne remplace pas l'autre :
+    - la reprise demande la suite, donc le premier progres repart au-dela de la
+      coupure et le fichier n'est pas repris a zero ;
+    - le fichier final est identique a l'original, empreinte sha256 epinglee.
+    """
+    m = next(x for x in MODELS if x["id"] == "detector")
+    dest = path_for(m["id"])
+    part = dest.with_suffix(dest.suffix + ".part")
+    for p in (dest, part):
+        if p.is_file():
+            p.unlink()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+
+    req = urllib.request.Request(m["url"], headers={"User-Agent": "MangaDesk/1.0"})
+    got = 0
+    with urllib.request.urlopen(req, timeout=120) as res, open(part, "wb") as fh:
+        while got < cut_bytes:
+            chunk = res.read(min(1 << 20, cut_bytes - got))
+            if not chunk:
+                break
+            fh.write(chunk)
+            got += len(chunk)
+    if part.stat().st_size != cut_bytes:
+        print("ECHEC: la coupure n'a laisse que %d octets sur %d" % (part.stat().st_size, cut_bytes))
+        return 1
+    print("coupure volontaire a %d octets" % part.stat().st_size)
+
+    seen = []
+    _download(m, lambda mm, done: seen.append(done))
+    first = seen[0] if seen else 0
+    print("premier progres apres reprise: %d octets (coupure a %d)" % (first, cut_bytes))
+    resumed = first > cut_bytes
+    same = sha256_of(dest) == m["sha256"]
+    print("fichier final: %d / %d octets, empreinte %s"
+          % (dest.stat().st_size, m["size"], "identique" if same else "DIFFERENTE"))
+    if not resumed:
+        print("ECHEC: le telechargement est reparti de zero au lieu de reprendre")
+        return 1
+    if not same:
+        print("ECHEC: le fichier reassemble ne correspond pas a l'original")
+        return 1
+    print("REPRISE OK: reprise au bon octet, fichier final identique a l'original")
+    return 0
+
+
 def ensure(progress=None) -> None:
     for m in MODELS:
         if not path_for(m["id"]).is_file():
@@ -1682,6 +1730,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="mangadesk")
     parser.add_argument("--selftest", action="store_true", help="verifie l'application hors ecran")
     parser.add_argument("--pipeline-selftest", action="store_true", help="traduit une page de test")
+    parser.add_argument("--download-selftest", action="store_true", help="coupe un telechargement et verifie la reprise")
     parser.add_argument("--page", help="image a traduire pour --pipeline-selftest")
     parser.add_argument("--out", help="image de sortie")
     parser.add_argument("paths", nargs="*", help="dossier ou images a ouvrir")
@@ -1690,6 +1739,8 @@ def main(argv=None) -> int:
     if args.selftest:
         # selftest is in this same file
         return run()
+    if args.download_selftest:
+        return download_selftest()
     if args.pipeline_selftest:
         # selftest is in this same file_pipeline
         return run_pipeline(args.page, args.out)
