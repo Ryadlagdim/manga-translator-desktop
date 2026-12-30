@@ -7,8 +7,10 @@ sauf la traduction qui utilise le meme service que le site quand il y a une conn
 # ==================== py ====================
 """Modele registry and downloader. Everything runs offline once downloaded."""
 
+import hashlib
 import os
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -18,18 +20,23 @@ APP_NAME = "MangaDesk"
 MODELS = [
     dict(id="detector", file="detector-v4-s_int8.onnx", size=11120765,
          url="https://huggingface.co/ogkalu/comic-text-and-bubble-detector/resolve/main/detector-v4-s_int8.onnx",
+         sha256="5fe9e4f576e49d4e7e8b0e029d6d3cdc252abd4694113e1cae120e62c931ea79",
          label="Detecteur de bulles RT-DETR"),
     dict(id="lines", file="PP-OCRv5_mobile_det.onnx", size=4826518,
          url="https://huggingface.co/nathanfhh/PaddleOCR-ONNX/resolve/main/PP-OCRv5_mobile_det.onnx",
+         sha256="1eb7b4f7ab657ebd1c66d5f79bca7497f29768a2e3c15e52daecbba1a8e4a039",
          label="Detecteur de lignes de texte PP-OCRv5"),
     dict(id="rec", file="PP-OCRv5_server_rec.onnx", size=84503027,
          url="https://huggingface.co/nathanfhh/PaddleOCR-ONNX/resolve/main/PP-OCRv5_server_rec.onnx",
+         sha256="cc5721136a5f100e5f4394bb724920da88f3d9a39aaf93b5f043e33336ebbf5a",
          label="Lecteur de texte PP-OCRv5 server"),
     dict(id="dict", file="ppocrv5_dict.txt", size=74012,
          url="https://huggingface.co/nathanfhh/PaddleOCR-ONNX/resolve/main/ppocrv5_dict.txt",
+         sha256="d1979e9f794c464c0d2e0b70a7fe14dd978e9dc644c0e71f14158cdf8342af1b",
          label="Dictionnaire du lecteur"),
     dict(id="lama", file="lama_fp32.onnx", size=208044816,
          url="https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx",
+         sha256="1faef5301d78db7dda502fe59966957ec4b79dd64e16f03ed96913c7a4eb68d6",
          label="Effacement LaMa"),
     dict(id="mt", file="translate-en_ar-1_0.argosmodel", size=88502631,
          url="https://argos-net.com/v1/translate-en_ar-1_0.argosmodel",
@@ -66,23 +73,66 @@ def ready() -> bool:
     return not missing()
 
 
+def sha256_of(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def _download(m: dict, progress=None) -> Path:
     dest = path_for(m["id"])
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_suffix(dest.suffix + ".part")
-    req = urllib.request.Request(m["url"], headers={"User-Agent": "MangaDesk/1.0"})
-    done = 0
-    with urllib.request.urlopen(req, timeout=120) as res, open(part, "wb") as fh:
-        while True:
-            chunk = res.read(1 << 20)
-            if not chunk:
-                break
-            fh.write(chunk)
-            done += len(chunk)
-            if progress:
-                progress(m, done)
-    if part.stat().st_size != m["size"]:
-        raise IOError("%s: %d octets recus, %d attendus" % (m["file"], part.stat().st_size, m["size"]))
+    # 374 Mo sur une connexion qui tombe, ca arrive: les octets deja recus sont
+    # gardes et la tentative suivante demande au serveur seulement la suite, au
+    # lieu de reprendre le meme fichier a zero.
+    have = part.stat().st_size if part.is_file() else 0
+    if have > m["size"]:
+        part.unlink()
+        have = 0
+    headers = {"User-Agent": "MangaDesk/1.0"}
+    if have:
+        headers["Range"] = "bytes=%d-" % have
+    req = urllib.request.Request(m["url"], headers=headers)
+    done = have
+    try:
+        with urllib.request.urlopen(req, timeout=120) as res:
+            mode = "ab"
+            if have and getattr(res, "status", 200) != 206:
+                # the server ignored the range: start over rather than glue two
+                # copies of the same file together
+                mode, done = "wb", 0
+            with open(part, mode) as fh:
+                while True:
+                    chunk = res.read(1 << 20)
+                    if not chunk:
+                        break
+                    fh.write(chunk)
+                    done += len(chunk)
+                    if progress:
+                        progress(m, done)
+    except (urllib.error.URLError, OSError) as exc:
+        raise IOError(
+            "%s : telechargement interrompu (%s) a %d Mo sur %d. Ce qui est recu est garde, "
+            "la prochaine tentative reprendra ici." % (m["file"], exc, done // 1048576, m["size"] // 1048576)
+        ) from exc
+    got = part.stat().st_size
+    if got != m["size"]:
+        raise IOError(
+            "%s : %d octets recus, %d attendus. Relance l'application, la reprise continuera ici."
+            % (m["file"], got, m["size"])
+        )
+    want = m.get("sha256")
+    if want:
+        actual = sha256_of(part)
+        if actual != want:
+            part.unlink()
+            raise IOError(
+                "%s : le fichier recu ne correspond pas a l'empreinte attendue, il a ete supprime. "
+                "Relance le telechargement." % m["file"]
+            )
     part.replace(dest)
     return dest
 
@@ -1386,6 +1436,19 @@ class Engine:
         return (self.lines_det, self.rec, self.mt, self.lama)
 
 
+def human_error() -> str:
+    """Un message qu'une personne peut utiliser, pas une trace."""
+    exc = sys.exc_info()[1]
+    text = str(exc) or exc.__class__.__name__
+    if isinstance(exc, (IOError, OSError, urllib.error.URLError)):
+        return (
+            "Le telechargement des modeles n'a pas abouti.\n\n%s\n\n"
+            "Verifie ta connexion, puis relance la traduction : ce qui a deja ete "
+            "telecharge est garde et reprendra ou il s'est arrete." % text
+        )
+    return "La traduction s'est arretee.\n\n%s : %s" % (exc.__class__.__name__, text)
+
+
 class Worker(QObject):
     progress = Signal(int, str)
     page_done = Signal(int, dict, str)
@@ -1416,7 +1479,9 @@ class Worker(QObject):
             self.progress.emit(100, "Termine.")
             self.finished.emit()
         except Exception:
-            self.failed.emit(traceback.format_exc(limit=3))
+            # the log keeps the traceback; the window gets a sentence he can act on
+            traceback.print_exc()
+            self.failed.emit(human_error())
 
 
 class MainWindow(QMainWindow):
